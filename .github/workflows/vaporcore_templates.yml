@@ -1,0 +1,125 @@
+# Builds VaporCore's patched (no-pause) Godot export templates for Linux and macOS.
+#
+# Copy this file to .github/workflows/ in the engine fork on GitHub (the godot-src
+# checkout with the VaporCore commits on top of 4.7.1-stable) on branch vaporcore/templates.
+# Pushing that branch starts the build. Download the two artifacts when it finishes and
+# install them with TOOLS\install_engine_templates.ps1.
+#
+# Windows templates are built on Blue's PC with llvm-mingw (TOOLS\install_vaporcore_engine.ps1).
+# macOS needs a Mac to compile, which is why this runs on GitHub's Mac runners.
+# Standard runners are free and unlimited on public repositories.
+
+name: VaporCore export templates
+on:
+  # A push to this branch starts the build (manual runs need the workflow on the default branch).
+  push:
+    branches: [vaporcore/templates]
+  workflow_dispatch:
+    inputs:
+      debug:
+        description: Also build debug templates (release exports don't need them)
+        type: boolean
+        default: true
+
+env:
+  SCONS_FLAGS: >-
+    production=yes
+    debug_symbols=no
+    module_text_server_fb_enabled=yes
+
+jobs:
+  linux:
+    # One LTS behind latest keeps the binary running on older distros (older glibc).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Setup Python and SCons
+        uses: ./.github/actions/godot-deps
+
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libx11-dev libxcursor-dev libxinerama-dev \
+            libgl1-mesa-dev libglu1-mesa-dev libasound2-dev libpulse-dev libudev-dev libxi-dev \
+            libxrandr-dev libwayland-dev libwayland-bin
+
+      - name: AccessKit
+        id: accesskit
+        run: |
+          if python ./misc/scripts/install_accesskit.py; then echo "ON=yes" >> "$GITHUB_OUTPUT"; else echo "ON=no" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Build template_release (x86_64)
+        run: scons platform=linuxbsd target=template_release arch=x86_64 ${{ env.SCONS_FLAGS }} accesskit=${{ steps.accesskit.outputs.ON }}
+
+      - name: Build template_debug (x86_64)
+        if: (github.event_name == 'push' || inputs.debug)
+        run: scons platform=linuxbsd target=template_debug arch=x86_64 ${{ env.SCONS_FLAGS }} accesskit=${{ steps.accesskit.outputs.ON }}
+
+      - name: Package
+        run: |
+          mkdir out
+          strip bin/godot.linuxbsd.template_*.x86_64
+          cp bin/godot.linuxbsd.template_release.x86_64 out/linux_release.x86_64
+          if [ -f bin/godot.linuxbsd.template_debug.x86_64 ]; then cp bin/godot.linuxbsd.template_debug.x86_64 out/linux_debug.x86_64; fi
+          chmod +x out/*
+          ./out/linux_release.x86_64 --version --headless || true
+          git describe --tags --always > out/engine-version.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaporcore-templates-linux
+          path: out/
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Setup Python and SCons
+        uses: ./.github/actions/godot-deps
+
+      - name: SDKs (ANGLE, AccessKit, Vulkan/MoltenVK)
+        id: sdk
+        run: |
+          if python ./misc/scripts/install_angle.py; then echo "ANGLE=yes" >> "$GITHUB_OUTPUT"; else echo "ANGLE=no" >> "$GITHUB_OUTPUT"; fi
+          if python3 ./misc/scripts/install_accesskit.py; then echo "AK=yes" >> "$GITHUB_OUTPUT"; else echo "AK=no" >> "$GITHUB_OUTPUT"; fi
+          if sh misc/scripts/install_vulkan_sdk_macos.sh; then echo "VK=yes" >> "$GITHUB_OUTPUT"; else echo "VK=no" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Build templates (x86_64 + arm64)
+        run: |
+          FLAGS="${{ env.SCONS_FLAGS }} vulkan=${{ steps.sdk.outputs.VK }} angle=${{ steps.sdk.outputs.ANGLE }} accesskit=${{ steps.sdk.outputs.AK }}"
+          TARGETS=template_release
+          if [ "${{ (github.event_name == 'push' || inputs.debug) }}" = "true" ]; then TARGETS="template_release template_debug"; fi
+          for target in $TARGETS; do
+            for arch in x86_64 arm64; do
+              scons platform=macos target=$target arch=$arch $FLAGS
+            done
+            lipo -create bin/godot.macos.$target.x86_64 bin/godot.macos.$target.arm64 -output bin/godot.macos.$target.universal
+          done
+
+      - name: Package macos.zip (same layout as Godot's official template)
+        run: |
+          # Fail the run if Vulkan was not compiled in: the game uses the Mobile (Vulkan) renderer.
+          test "${{ steps.sdk.outputs.VK }}" = "yes"
+          rm -rf pack && mkdir -p pack out
+          cp -R misc/dist/macos_template.app pack/
+          mkdir -p pack/macos_template.app/Contents/MacOS
+          cp bin/godot.macos.template_release.universal pack/macos_template.app/Contents/MacOS/godot_macos_release.universal
+          if [ -f bin/godot.macos.template_debug.universal ]; then cp bin/godot.macos.template_debug.universal pack/macos_template.app/Contents/MacOS/godot_macos_debug.universal; fi
+          strip pack/macos_template.app/Contents/MacOS/*
+          chmod +x pack/macos_template.app/Contents/MacOS/*
+          (cd pack && zip -q -9 -r -X ../out/macos.zip macos_template.app)
+          pack/macos_template.app/Contents/MacOS/godot_macos_release.universal --version --headless || true
+          git describe --tags --always > out/engine-version.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaporcore-templates-macos
+          path: out/
