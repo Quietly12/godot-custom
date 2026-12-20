@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/rendering_server_default.h"
 #include "servers/rendering/storage/variant_converters.h"
 
 using namespace RendererRD;
@@ -2431,6 +2432,7 @@ void MaterialStorage::_update_queued_materials() {
 		}
 	}
 
+	uint32_t pending = 0;
 	while (SelfList<Material> *E = copy.first()) {
 		Material *material = E->self();
 		copy.remove(E);
@@ -2438,6 +2440,11 @@ void MaterialStorage::_update_queued_materials() {
 
 		if (material->data) {
 			uniforms_changed = material->data->update_parameters(material->params, material->uniform_dirty, material->texture_dirty);
+			if (material->data->parameters_pending) {
+				_material_queue_update(material, material->uniform_dirty, material->texture_dirty);
+				pending++;
+				continue;
+			}
 		}
 		material->texture_dirty = false;
 		material->uniform_dirty = false;
@@ -2446,6 +2453,10 @@ void MaterialStorage::_update_queued_materials() {
 			//some implementations such as 3D renderer cache the material uniform set, so update is required
 			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
 		}
+	}
+	pending_material_updates.set(pending);
+	if (pending != 0) {
+		RenderingServerDefault::redraw_request();
 	}
 }
 

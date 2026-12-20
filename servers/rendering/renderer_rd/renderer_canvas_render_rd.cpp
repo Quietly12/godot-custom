@@ -473,7 +473,12 @@ RID RendererCanvasRenderRD::_create_base_uniform_set(RID p_to_render_target, boo
 	return uniform_set;
 }
 
-RID RendererCanvasRenderRD::_get_batch_pipeline(CanvasShaderData *p_shader_data, PipelineKey &r_pipeline_key, bool p_wait, RID p_mesh_instance, void *p_surface, uint32_t p_surface_index, RID *r_vertex_array) {
+RID RendererCanvasRenderRD::_get_batch_pipeline(CanvasShaderData *p_shader_data, PipelineKey &r_pipeline_key, RID p_mesh_instance, void *p_surface, uint32_t p_surface_index, RID *r_vertex_array) {
+	r_pipeline_key.shader_rid = p_shader_data->get_shader(r_pipeline_key.variant, r_pipeline_key.ubershader);
+	if (r_pipeline_key.shader_rid.is_null()) {
+		return RID();
+	}
+
 	if (r_vertex_array != nullptr) {
 		RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 		uint64_t input_mask = p_shader_data->get_vertex_input_mask(r_pipeline_key.variant, false);
@@ -483,11 +488,7 @@ RID RendererCanvasRenderRD::_get_batch_pipeline(CanvasShaderData *p_shader_data,
 			mesh_storage->mesh_surface_get_vertex_arrays_and_format(p_surface, input_mask, false, false, *r_vertex_array, r_pipeline_key.vertex_format_id);
 		}
 	}
-	r_pipeline_key.shader_rid = p_shader_data->get_shader(r_pipeline_key.variant, r_pipeline_key.ubershader);
-	if (r_pipeline_key.shader_rid.is_null()) {
-		return RID();
-	}
-	return p_shader_data->revision->pipelines.get_pipeline(r_pipeline_key, r_pipeline_key.hash(), p_wait, RSE::PIPELINE_SOURCE_CANVAS);
+	return p_shader_data->revision->pipelines.get_pipeline(r_pipeline_key, r_pipeline_key.hash(), false, RSE::PIPELINE_SOURCE_CANVAS);
 }
 
 void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p_item_list, const Color &p_modulate, Light *p_light_list, Light *p_directional_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel, bool &r_sdf_used, RenderingServerTypes::RenderInfo *r_render_info) {
@@ -758,7 +759,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 		if (material.is_valid()) {
 			CanvasMaterialData *md = static_cast<CanvasMaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
-			if (md && md->shader_data->is_valid()) {
+			if (md && md->shader_data->revision) {
 				if (md->shader_data->uses_screen_texture && canvas_group_owner == nullptr) {
 					if (!material_screen_texture_cached) {
 						backbuffer_copy = true;
@@ -1658,7 +1659,7 @@ RID RendererCanvasRenderRD::CanvasPipelineRevision::get_shader(ShaderVariant p_s
 	RendererCanvasRenderRD *canvas = static_cast<RendererCanvasRenderRD *>(RendererCanvasRender::singleton);
 	MutexLock lock(canvas->shader.mutex);
 	RID &variant = variants[variant_index];
-	if (variant.is_null()) {
+	if (variant.is_null() && !canvas->shader.canvas_shader.version_is_compiling(version)) {
 		variant = canvas->shader.canvas_shader.version_get_shader(version, variant_index);
 	}
 	return variant;
@@ -1677,16 +1678,6 @@ uint64_t RendererCanvasRenderRD::CanvasShaderData::get_vertex_input_mask(ShaderV
 	}
 
 	return input_mask;
-}
-
-bool RendererCanvasRenderRD::CanvasShaderData::is_valid() const {
-	if (revision && revision->version.is_valid()) {
-		RendererCanvasRenderRD *canvas_singleton = static_cast<RendererCanvasRenderRD *>(RendererCanvasRender::singleton);
-		MutexLock lock(canvas_singleton->shader.mutex);
-		return canvas_singleton->shader.canvas_shader.version_is_valid(revision->version);
-	} else {
-		return false;
-	}
 }
 
 void RendererCanvasRenderRD::CanvasShaderData::retire_revision() {
@@ -1734,6 +1725,11 @@ RendererRD::MaterialStorage::ShaderData *RendererCanvasRenderRD::_create_shader_
 bool RendererCanvasRenderRD::CanvasMaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
 	RendererCanvasRenderRD *canvas_singleton = static_cast<RendererCanvasRenderRD *>(RendererCanvasRender::singleton);
 	MutexLock lock(canvas_singleton->shader.mutex);
+	parameters_pending = shader_data->revision &&
+			canvas_singleton->shader.canvas_shader.version_is_compiling(shader_data->revision->version);
+	if (parameters_pending) {
+		return false;
+	}
 	RID shader_to_update = shader_data->get_shader(SHADER_VARIANT_QUAD, false);
 	if (shader_to_update.is_null()) {
 		return false;
@@ -1765,7 +1761,8 @@ void RendererCanvasRenderRD::update() {
 		MutexLock lock(canvas_revisions_mutex);
 		for (uint32_t i = 0; i < retired_canvas_revisions.size();) {
 			CanvasPipelineRevision *revision = retired_canvas_revisions[i];
-			if (revision->pipelines.has_pending_compilations()) {
+			if (revision->pipelines.has_pending_compilations() ||
+					shader.canvas_shader.version_is_compiling(revision->version)) {
 				i++;
 			} else {
 				retired_canvas_revisions.remove_at_unordered(i);
@@ -3107,10 +3104,10 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasMat
 	auto bind_pipeline = [&](RID p_mesh_instance = RID(), void *p_surface = nullptr, uint32_t p_surface_index = 0, RID *r_vertex_array = nullptr) {
 		CanvasMaterialData *candidates[] = { p_material, p_fallback };
 		for (CanvasMaterialData *material : candidates) {
-			if (!material || !material->shader_data->is_valid()) {
+			if (!material || !material->shader_data->revision || material->parameters_pending) {
 				continue;
 			}
-			RID pipeline = _get_batch_pipeline(material->shader_data, pipeline_key, false, p_mesh_instance, p_surface, p_surface_index, r_vertex_array);
+			RID pipeline = _get_batch_pipeline(material->shader_data, pipeline_key, p_mesh_instance, p_surface, p_surface_index, r_vertex_array);
 			if (pipeline.is_valid()) {
 				RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);
 				RID uniform_set = p_hdr ? material->uniform_set : material->uniform_set_srgb;
@@ -3122,7 +3119,8 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasMat
 			}
 		}
 
-		RID pipeline = _get_batch_pipeline(shader.default_version_data, pipeline_key, true, p_mesh_instance, p_surface, p_surface_index, r_vertex_array);
+		// The default pipeline can also be cold for this geometry and framebuffer.
+		RID pipeline = _get_batch_pipeline(shader.default_version_data, pipeline_key, p_mesh_instance, p_surface, p_surface_index, r_vertex_array);
 		if (pipeline.is_null()) {
 			return false;
 		}

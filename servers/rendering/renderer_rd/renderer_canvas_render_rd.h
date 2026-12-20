@@ -189,7 +189,6 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		virtual Pair<ShaderRD *, RID> get_native_shader_and_version() const;
 		RID get_shader(ShaderVariant p_shader_variant, bool p_ubershader) const;
 		uint64_t get_vertex_input_mask(ShaderVariant p_shader_variant, bool p_ubershader);
-		bool is_valid() const;
 
 		virtual ~CanvasShaderData();
 	};
@@ -694,7 +693,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		bool use_linear_colors = false;
 	};
 
-	inline RID _get_batch_pipeline(CanvasShaderData *p_shader_data, PipelineKey &r_pipeline_key, bool p_wait, RID p_mesh_instance = RID(), void *p_surface = nullptr, uint32_t p_surface_index = 0, RID *r_vertex_array = nullptr);
+	inline RID _get_batch_pipeline(CanvasShaderData *p_shader_data, PipelineKey &r_pipeline_key, RID p_mesh_instance = RID(), void *p_surface = nullptr, uint32_t p_surface_index = 0, RID *r_vertex_array = nullptr);
 	void _render_batch_items(RenderTarget p_to_render_target, int p_item_count, const Transform2D &p_canvas_transform_inverse, Light *p_lights, bool &r_sdf_used, bool p_to_backbuffer = false, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void _record_item_commands(const Item *p_item, RenderTarget p_render_target, const Transform2D &p_base_transform, Item *&r_current_clip, Light *p_lights, bool &r_batch_broken, bool &r_sdf_used, Batch *&r_current_batch);
 	void _render_batch(RD::DrawListID p_draw_list, CanvasMaterialData *p_material, CanvasMaterialData *p_fallback, bool p_hdr, RenderingDevice::FramebufferFormatID p_framebuffer_format, Light *p_lights, Batch const *p_batch, RenderingServerTypes::RenderInfo *r_render_info = nullptr);

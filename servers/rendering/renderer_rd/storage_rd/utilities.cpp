@@ -308,6 +308,8 @@ uint64_t Utilities::get_rendering_info(RSE::RenderingInfo p_info) {
 		return buffer_mem_cache;
 	} else if (p_info == RSE::RENDERING_INFO_VIDEO_MEM_USED) {
 		return total_mem_cache;
+	} else if (p_info == RSE::RENDERING_INFO_CANVAS_MATERIALS_PENDING) {
+		return MaterialStorage::get_singleton()->get_pending_material_updates();
 	}
 	return 0;
 }

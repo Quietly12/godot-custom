@@ -862,6 +862,19 @@ void ShaderRD::version_set_raytracing_code(RID p_version, const HashMap<String, 
 	_version_set(version, p_code, p_custom_defines);
 }
 
+bool ShaderRD::version_is_compiling(RID p_version) {
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL_V(version, false);
+
+	MutexLock lock(*version->mutex);
+	for (WorkerThreadPool::GroupID group_task : version->group_compilation_tasks) {
+		if (group_task != 0 && !WorkerThreadPool::get_singleton()->is_group_task_completed(group_task)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool ShaderRD::version_is_valid(RID p_version) {
 	Version *version = version_owner.get_or_null(p_version);
 	ERR_FAIL_NULL_V(version, false);

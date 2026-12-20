@@ -6247,6 +6247,9 @@
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS_FINISHED" value="11" enum="RenderingInfo">
 			Number of completed canvas pipeline build attempts since startup, including failures. On RenderingDevice renderers, subtract this from [constant RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS] to estimate pending builds. The total counts pipelines already requested. It can grow as new draw batches are encountered. Returns [code]0[/code] on Compatibility.
 		</constant>
+		<constant name="RENDERING_INFO_CANVAS_MATERIALS_PENDING" value="12" enum="RenderingInfo">
+			Number of canvas materials deferred during the most recent rendering resource update while shader bytecode compiled.
+		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.
 		</constant>

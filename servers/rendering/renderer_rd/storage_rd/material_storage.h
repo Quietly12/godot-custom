@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/templates/safe_refcount.h"
+
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
@@ -96,6 +98,8 @@ public:
 		void update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_use_linear_color, bool p_3d_material);
 		void set_as_used();
 		RID get_default_texture_id(ShaderLanguage::DataType p_type, ShaderLanguage::ShaderNode::Uniform::Hint p_hint);
+
+		bool parameters_pending = false;
 
 		virtual void set_render_priority(int p_priority) = 0;
 		virtual void set_next_pass(RID p_pass) = 0;
@@ -487,6 +491,8 @@ public:
 
 	void _material_queue_update(Material *material, bool p_uniform, bool p_texture);
 	void _update_queued_materials();
+	SafeNumeric<uint32_t> pending_material_updates;
+	uint32_t get_pending_material_updates() const { return pending_material_updates.get(); }
 
 	virtual RID material_allocate() override;
 	virtual void material_initialize(RID p_material) override;
