@@ -344,6 +344,7 @@ public:
 	}
 
 	FUNC2(material_set_shader, RID, RID)
+	FUNC2(material_set_canvas_fallback, RID, RID)
 
 	FUNC3(material_set_param, RID, const StringName &, const Variant &)
 	FUNC2RC(Variant, material_get_param, RID, const StringName &)

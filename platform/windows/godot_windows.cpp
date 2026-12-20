@@ -33,7 +33,13 @@
 #include "core/profiling/profiling.h"
 #include "main/main.h"
 
+#ifdef VULKAN_ENABLED
+#include "servers/rendering/renderer_rd/renderer_canvas_render_rd.h"
+#include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
+#endif
+
 #include <clocale>
+#include <cstdio>
 
 // For export templates, add a section; the exporter will patch it to enclose
 // the data appended to the executable (bundled PCK).
@@ -99,6 +105,19 @@ int widechar_main(int argc, wchar_t **argv) {
 	} else {
 		os.set_exit_code(EXIT_FAILURE);
 	}
+#ifdef VULKAN_ENABLED
+	RendererCompositorRD *compositor = RendererCompositorRD::get_singleton();
+	if (compositor != nullptr && os.get_current_rendering_driver_name() == "vulkan") {
+		auto *canvas = static_cast<RendererCanvasRenderRD *>(compositor->get_canvas());
+		if (!canvas->stop_canvas_compilation(1500000)) {
+			fprintf(stderr, "Timed out waiting for Vulkan canvas pipeline compilation. Exiting without engine teardown.\n");
+			fflush(stderr);
+			// The driver may still use the device and shader objects. End this standalone
+			// process without running engine destructors or DLL detach callbacks.
+			TerminateProcess(GetCurrentProcess(), os.get_exit_code());
+		}
+	}
+#endif
 	Main::cleanup();
 
 	for (int i = 0; i < argc; ++i) {

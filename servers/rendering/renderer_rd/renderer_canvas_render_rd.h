@@ -133,6 +133,8 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		ShaderSpecialization shader_specialization = {};
 		uint32_t lcd_blend = 0;
 		uint32_t ubershader = 0;
+		// The revision owns this RID for the lifetime of the queued task.
+		RID shader_rid;
 
 		uint32_t hash() const {
 			uint32_t h = hash_murmur3_one_32(variant);
@@ -146,6 +148,20 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		}
 	};
 
+	// Workers retain the shader version and pipeline cache after edits or frees.
+	struct CanvasPipelineRevision {
+		RID version;
+		int blend_mode = 0;
+		std::atomic<bool> retired{ false };
+		PipelineHashMapRD<PipelineKey, CanvasPipelineRevision, void (CanvasPipelineRevision::*)(PipelineKey)> pipelines;
+
+		void create_pipeline(PipelineKey p_key);
+		RID variants[SHADER_VARIANT_MAX * 2];
+		RID get_shader(ShaderVariant p_variant, bool p_ubershader);
+		CanvasPipelineRevision();
+		~CanvasPipelineRevision();
+	};
+
 	struct CanvasShaderData : public RendererRD::MaterialStorage::ShaderData {
 		Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
 		int blend_mode = 0;
@@ -154,8 +170,8 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		uint32_t ubo_size = 0;
 
 		String code;
-		RID version;
-		PipelineHashMapRD<PipelineKey, CanvasShaderData, void (CanvasShaderData::*)(PipelineKey)> pipeline_hash_map;
+		CanvasPipelineRevision *revision = nullptr;
+		void retire_revision();
 
 		static const uint32_t VERTEX_INPUT_MASKS_SIZE = SHADER_VARIANT_MAX * 2;
 		std::atomic<uint64_t> vertex_input_masks[VERTEX_INPUT_MASKS_SIZE] = {};
@@ -166,7 +182,6 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		bool uses_time = false;
 
 		void _clear_vertex_input_mask_cache();
-		void _create_pipeline(PipelineKey p_pipeline_key);
 		virtual void set_code(const String &p_Code);
 		virtual bool is_animated() const;
 		virtual bool casts_shadows() const;
@@ -176,7 +191,6 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		uint64_t get_vertex_input_mask(ShaderVariant p_shader_variant, bool p_ubershader);
 		bool is_valid() const;
 
-		CanvasShaderData();
 		virtual ~CanvasShaderData();
 	};
 
@@ -191,8 +205,16 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		RD::VertexFormatID primitive_vertex_format_id;
 		ShaderCompiler compiler;
 		uint32_t pipeline_compilations[RSE::PIPELINE_SOURCE_MAX] = {};
+		uint32_t pipeline_compilations_finished = 0;
 		Mutex mutex;
 	} shader;
+
+	Mutex canvas_revisions_mutex;
+	HashSet<CanvasPipelineRevision *> canvas_revisions;
+	LocalVector<CanvasPipelineRevision *> retired_canvas_revisions;
+	Mutex canvas_compilation_mutex;
+	uint32_t active_canvas_compilations = 0;
+	std::atomic<bool> stopping_canvas_compilation{ false };
 
 	RendererRD::MaterialStorage::ShaderData *_create_shader_func();
 	static RendererRD::MaterialStorage::ShaderData *_create_shader_funcs() {
@@ -672,10 +694,10 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		bool use_linear_colors = false;
 	};
 
-	inline RID _get_pipeline_specialization_or_ubershader(CanvasShaderData *p_shader_data, PipelineKey &r_pipeline_key, PushConstant &r_push_constant, RID p_mesh_instance = RID(), void *p_surface = nullptr, uint32_t p_surface_index = 0, RID *r_vertex_array = nullptr);
+	inline RID _get_batch_pipeline(CanvasShaderData *p_shader_data, PipelineKey &r_pipeline_key, bool p_wait, RID p_mesh_instance = RID(), void *p_surface = nullptr, uint32_t p_surface_index = 0, RID *r_vertex_array = nullptr);
 	void _render_batch_items(RenderTarget p_to_render_target, int p_item_count, const Transform2D &p_canvas_transform_inverse, Light *p_lights, bool &r_sdf_used, bool p_to_backbuffer = false, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void _record_item_commands(const Item *p_item, RenderTarget p_render_target, const Transform2D &p_base_transform, Item *&r_current_clip, Light *p_lights, bool &r_batch_broken, bool &r_sdf_used, Batch *&r_current_batch);
-	void _render_batch(RD::DrawListID p_draw_list, CanvasShaderData *p_shader_data, RenderingDevice::FramebufferFormatID p_framebuffer_format, Light *p_lights, Batch const *p_batch, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
+	void _render_batch(RD::DrawListID p_draw_list, CanvasMaterialData *p_material, CanvasMaterialData *p_fallback, bool p_hdr, RenderingDevice::FramebufferFormatID p_framebuffer_format, Light *p_lights, Batch const *p_batch, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void _prepare_batch_texture_info(RID p_texture, TextureState &p_state, TextureInfo *p_info);
 
 	// non-UMA
@@ -694,6 +716,9 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	void _update_occluder_buffer(uint32_t p_size);
 
 public:
+	// Standalone executable shutdown, before releasing resources used by workers.
+	bool stop_canvas_compilation(uint64_t p_timeout_usec);
+
 	PolygonID request_polygon(const Vector<int> &p_indices, const Vector<Point2> &p_points, const Vector<Color> &p_colors, const Vector<Point2> &p_uvs = Vector<Point2>(), const Vector<int> &p_bones = Vector<int>(), const Vector<float> &p_weights = Vector<float>(), int p_count = -1) override;
 	void free_polygon(PolygonID p_polygon) override;
 
@@ -715,6 +740,7 @@ public:
 
 	void set_debug_redraw(bool p_enabled, double p_time, const Color &p_color) override;
 	uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override;
+	uint32_t get_pipeline_compilations_finished() override;
 
 	void set_time(double p_time);
 	void update() override;

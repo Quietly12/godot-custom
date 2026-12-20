@@ -299,6 +299,7 @@ private:
 		HashMap<StringName, Variant> params;
 		int32_t priority = 0;
 		RID next_pass;
+		RID canvas_fallback;
 		SelfList<Material> update_element;
 
 		Dependency dependency;
@@ -492,6 +493,8 @@ public:
 	virtual void material_free(RID p_rid) override;
 
 	virtual void material_set_shader(RID p_material, RID p_shader) override;
+	void material_set_canvas_fallback(RID p_material, RID p_fallback) override;
+	RID material_get_canvas_fallback(RID p_material);
 	ShaderData *material_get_shader_data(RID p_material);
 
 	virtual void material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) override;

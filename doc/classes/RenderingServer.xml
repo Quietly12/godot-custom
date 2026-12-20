@@ -2379,6 +2379,14 @@
 				Returns the value of a certain material's parameter.
 			</description>
 		</method>
+		<method name="material_set_canvas_fallback">
+			<return type="void" />
+			<param index="0" name="material" type="RID" />
+			<param index="1" name="fallback" type="RID" />
+			<description>
+				Sets the canvas material to use while a pipeline for [param material] is compiling or if it fails. Keep the fallback material alive and draw it during startup with the same geometry, lighting, and viewport settings to warm its pipelines. If the fallback has no ready pipeline, the stock canvas shader is used. Pass an empty [RID] to clear the fallback. Has no effect on Compatibility.
+			</description>
+		</method>
 		<method name="material_set_next_pass">
 			<return type="void" />
 			<param index="0" name="material" type="RID" />
@@ -6235,6 +6243,9 @@
 		</constant>
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION" value="10" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered to optimize the current scene. These compilations are done in the background and should not cause any stutters whatsoever.
+		</constant>
+		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS_FINISHED" value="11" enum="RenderingInfo">
+			Number of completed canvas pipeline build attempts since startup, including failures. On RenderingDevice renderers, subtract this from [constant RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS] to estimate pending builds. The total counts pipelines already requested. It can grow as new draw batches are encountered. Returns [code]0[/code] on Compatibility.
 		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.

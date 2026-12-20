@@ -2478,6 +2478,19 @@ void MaterialStorage::material_free(RID p_rid) {
 	material_owner.free(p_rid);
 }
 
+void MaterialStorage::material_set_canvas_fallback(RID p_material, RID p_fallback) {
+	Material *material = material_owner.get_or_null(p_material);
+	ERR_FAIL_NULL(material);
+	ERR_FAIL_COND(p_material == p_fallback);
+	ERR_FAIL_COND(p_fallback.is_valid() && !material_owner.owns(p_fallback));
+	material->canvas_fallback = p_fallback;
+}
+
+RID MaterialStorage::material_get_canvas_fallback(RID p_material) {
+	Material *material = material_owner.get_or_null(p_material);
+	return material ? material->canvas_fallback : RID();
+}
+
 void MaterialStorage::material_set_shader(RID p_material, RID p_shader) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);

@@ -58,30 +58,31 @@ private:
 	Mutex local_mutex;
 
 	bool _add_new_pipelines_to_map() {
-		thread_local Vector<uint32_t> hashes_added;
-		hashes_added.clear();
-
-		{
-			MutexLock lock(compiled_queue_mutex);
-			for (const Pair<uint32_t, RID> &pair : compiled_queue) {
-				hash_map[pair.first] = pair.second;
-				hashes_added.push_back(pair.first);
-			}
-
-			compiled_queue.clear();
+		MutexLock queue_lock(compiled_queue_mutex);
+		if (compiled_queue.is_empty()) {
+			return false;
 		}
 
-		{
-			MutexLock local_lock(local_mutex);
-			for (uint32_t hash : hashes_added) {
-				HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(hash);
-				if (task_it != compilation_tasks.end()) {
-					compilation_tasks.remove(task_it);
+		MutexLock local_lock(local_mutex);
+		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+		for (uint32_t i = 0; i < compiled_queue.size();) {
+			const Pair<uint32_t, RID> &entry = compiled_queue[i];
+			// A worker can publish its result just before the pool marks it completed.
+			// Leave it queued until the task can be reaped without waiting.
+			auto task_it = compilation_tasks.find(entry.first);
+			if (task_it != compilation_tasks.end()) {
+				if (!pool->is_task_completed(task_it->value)) {
+					i++;
+					continue;
 				}
+				pool->wait_for_task_completion(task_it->value);
+				compilation_tasks.remove(task_it);
 			}
+			hash_map[entry.first] = entry.second;
+			compiled_queue.remove_at_unordered(i);
 		}
 
-		return !hashes_added.is_empty();
+		return true;
 	}
 
 	void _wait_for_all_pipelines() {
@@ -92,6 +93,7 @@ private:
 			for (KeyValue<uint32_t, WorkerThreadPool::TaskID> key_value : compilation_tasks) {
 				tasks_to_wait.push_back(key_value.value);
 			}
+			compilation_tasks.clear();
 		}
 
 		for (WorkerThreadPool::TaskID task_id : tasks_to_wait) {
@@ -210,13 +212,22 @@ public:
 		}
 	}
 
+	// Called on the pipeline cache owner thread.
+	bool has_pending_compilations() {
+		_add_new_pipelines_to_map();
+		MutexLock lock(local_mutex);
+		return !compilation_tasks.is_empty();
+	}
+
 	// Delete all cached pipelines. Can stall if background compilation is in progress.
 	void clear_pipelines() {
 		_wait_for_all_pipelines();
 		_add_new_pipelines_to_map();
 
 		for (KeyValue<uint32_t, RID> entry : hash_map) {
-			RD::get_singleton()->free_rid(entry.value);
+			if (entry.value.is_valid()) {
+				RD::get_singleton()->free_rid(entry.value);
+			}
 		}
 
 		hash_map.clear();
