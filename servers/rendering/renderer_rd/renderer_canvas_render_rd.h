@@ -203,6 +203,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		RD::VertexFormatID quad_vertex_format_id;
 		RD::VertexFormatID primitive_vertex_format_id;
 		ShaderCompiler compiler;
+		Mutex compiler_mutex;
 		uint32_t pipeline_compilations[RSE::PIPELINE_SOURCE_MAX] = {};
 		uint32_t pipeline_compilations_finished = 0;
 		Mutex mutex;

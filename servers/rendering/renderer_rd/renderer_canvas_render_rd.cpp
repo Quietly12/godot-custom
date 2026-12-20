@@ -1589,9 +1589,12 @@ void RendererCanvasRenderRD::CanvasShaderData::set_code(const String &p_code) {
 	actions.uniforms = &uniforms;
 
 	RendererCanvasRenderRD *canvas_singleton = static_cast<RendererCanvasRenderRD *>(RendererCanvasRender::singleton);
-	MutexLock lock(canvas_singleton->shader.mutex);
-
-	Error err = canvas_singleton->shader.compiler.compile(RSE::SHADER_CANVAS_ITEM, code, &actions, path, gen_code);
+	Error err;
+	{
+		// Source translation can run on a loader thread while frames read pipeline state.
+		MutexLock lock(canvas_singleton->shader.compiler_mutex);
+		err = canvas_singleton->shader.compiler.compile(RSE::SHADER_CANVAS_ITEM, code, &actions, path, gen_code);
+	}
 	if (err != OK) {
 		ERR_FAIL_MSG("Shader compilation failed.");
 	}
@@ -1599,6 +1602,7 @@ void RendererCanvasRenderRD::CanvasShaderData::set_code(const String &p_code) {
 	uses_screen_texture_mipmaps = gen_code.uses_screen_texture_mipmaps;
 	uses_screen_texture = gen_code.uses_screen_texture;
 
+	MutexLock lock(canvas_singleton->shader.mutex);
 	revision = memnew(CanvasPipelineRevision);
 	revision->blend_mode = blend_mode;
 	revision->version = canvas_singleton->shader.canvas_shader.version_create(false);
