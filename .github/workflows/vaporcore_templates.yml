@@ -75,7 +75,8 @@ jobs:
           path: out/
 
   macos:
-    runs-on: macos-15
+    # Same runner as Godot's own CI for this version (it needs the newest Xcode SDK).
+    runs-on: macos-26
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v6
@@ -99,10 +100,14 @@ jobs:
           if [ "${{ (github.event_name == 'push' || inputs.debug) }}" = "true" ]; then TARGETS="template_release template_debug"; fi
           for target in $TARGETS; do
             for arch in x86_64 arm64; do
-              scons platform=macos target=$target arch=$arch $FLAGS
+              scons platform=macos target=$target arch=$arch $FLAGS 2>&1 | tee -a build.log; test ${PIPESTATUS[0]} -eq 0
             done
             lipo -create bin/godot.macos.$target.x86_64 bin/godot.macos.$target.arm64 -output bin/godot.macos.$target.universal
           done
+
+      - name: Show build errors (public annotations)
+        if: failure()
+        run: grep -iE 'error|fatal' build.log | tail -n 20 | sed 's/^/::error::/' || tail -n 20 build.log | sed 's/^/::error::/'
 
       - name: Package macos.zip (same layout as Godot's official template)
         run: |
