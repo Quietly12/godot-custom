@@ -92,10 +92,14 @@ jobs:
           if python ./misc/scripts/install_angle.py; then echo "ANGLE=yes" >> "$GITHUB_OUTPUT"; else echo "ANGLE=no" >> "$GITHUB_OUTPUT"; fi
           if python3 ./misc/scripts/install_accesskit.py; then echo "AK=yes" >> "$GITHUB_OUTPUT"; else echo "AK=no" >> "$GITHUB_OUTPUT"; fi
           if sh misc/scripts/install_vulkan_sdk_macos.sh; then echo "VK=yes" >> "$GITHUB_OUTPUT"; else echo "VK=no" >> "$GITHUB_OUTPUT"; fi
+          # Point SCons straight at MoltenVK: the SDK's folder layout changes between releases.
+          MVK=$(find "$HOME/VulkanSDK" /opt/homebrew/Frameworks -type d -name MoltenVK.xcframework 2>/dev/null | head -n 1 || true)
+          if [ -z "$MVK" ]; then echo "::error::MoltenVK.xcframework not found"; find "$HOME/VulkanSDK" -maxdepth 3 | head -n 40 | sed 's/^/::error::/'; exit 1; fi
+          echo "MVK=$MVK" >> "$GITHUB_OUTPUT"; echo "MoltenVK: $MVK"; ls "$MVK"
 
       - name: Build templates (x86_64 + arm64)
         run: |
-          FLAGS="${{ env.SCONS_FLAGS }} vulkan=${{ steps.sdk.outputs.VK }} angle=${{ steps.sdk.outputs.ANGLE }} accesskit=${{ steps.sdk.outputs.AK }}"
+          FLAGS="${{ env.SCONS_FLAGS }} vulkan=${{ steps.sdk.outputs.VK }} vulkan_sdk_path=${{ steps.sdk.outputs.MVK }} angle=${{ steps.sdk.outputs.ANGLE }} accesskit=${{ steps.sdk.outputs.AK }}"
           TARGETS=template_release
           if [ "${{ (github.event_name == 'push' || inputs.debug) }}" = "true" ]; then TARGETS="template_release template_debug"; fi
           for target in $TARGETS; do
