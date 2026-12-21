@@ -91,12 +91,13 @@ jobs:
         run: |
           if python ./misc/scripts/install_angle.py; then echo "ANGLE=yes" >> "$GITHUB_OUTPUT"; else echo "ANGLE=no" >> "$GITHUB_OUTPUT"; fi
           if python3 ./misc/scripts/install_accesskit.py; then echo "AK=yes" >> "$GITHUB_OUTPUT"; else echo "AK=no" >> "$GITHUB_OUTPUT"; fi
-          if sh misc/scripts/install_vulkan_sdk_macos.sh; then echo "VK=yes" >> "$GITHUB_OUTPUT"; else echo "VK=no" >> "$GITHUB_OUTPUT"; fi
-          # Point SCons straight at MoltenVK: the SDK's folder layout changes between releases.
-          MVK=$(find "$HOME/VulkanSDK" /opt/homebrew/Frameworks -type d -name MoltenVK.xcframework 2>/dev/null | head -n 1 || true)
-          if [ -z "$MVK" ]; then echo "::error::MoltenVK.xcframework not found"; find "$HOME/VulkanSDK" -maxdepth 3 | head -n 40 | sed 's/^/::error::/'; exit 1; fi
-          echo "MVK=$MVK" >> "$GITHUB_OUTPUT"; echo "MoltenVK: $MVK"; ls "$MVK"
-
+          # MoltenVK straight from Khronos (newer Vulkan SDKs no longer ship the static xcframework).
+          curl -fsSL https://github.com/KhronosGroup/MoltenVK/releases/latest/download/MoltenVK-macos.tar -o /tmp/mvk.tar
+          mkdir -p "$HOME/mvk" && tar -xf /tmp/mvk.tar -C "$HOME/mvk"
+          LIB=$(find "$HOME/mvk" -path '*macos-arm64_x86_64/libMoltenVK.a' | head -n 1 || true)
+          if [ -z "$LIB" ]; then echo "::error::static MoltenVK not found in release tarball"; find "$HOME/mvk" -maxdepth 4 | head -n 40 | sed 's/^/::error::/'; exit 1; fi
+          MVK=$(dirname "$(dirname "$LIB")")
+          echo "VK=yes" >> "$GITHUB_OUTPUT"; echo "MVK=$MVK" >> "$GITHUB_OUTPUT"; echo "MoltenVK: $MVK"
       - name: Build templates (x86_64 + arm64)
         run: |
           FLAGS="${{ env.SCONS_FLAGS }} vulkan=${{ steps.sdk.outputs.VK }} vulkan_sdk_path=${{ steps.sdk.outputs.MVK }} angle=${{ steps.sdk.outputs.ANGLE }} accesskit=${{ steps.sdk.outputs.AK }}"
