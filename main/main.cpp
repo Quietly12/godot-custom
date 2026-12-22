@@ -3361,7 +3361,39 @@ Error Main::setup2(bool p_show_boot_logo) {
 		accessibility_server->set_mode(accessibility_mode);
 
 		String rendering_driver = OS::get_singleton()->get_current_rendering_driver_name();
+#if defined(WINDOWS_ENABLED) && defined(GLES3_ENABLED) && defined(VULKAN_ENABLED)
+		// Opt-in recovery must run before DisplayServer enters a Vulkan driver.
+		// Explicit driver selections stay available to developers and benchmarks.
+		if (!editor && !project_manager && rendering_driver == "vulkan" &&
+				DisplayServer::get_create_function_name(display_driver_idx) != NULL_DISPLAY_DRIVER &&
+				OS::get_singleton()->get_current_rendering_driver_name_source() == OS::RENDERING_SOURCE_PROJECT_SETTING &&
+				OS::get_singleton()->get_current_rendering_method_source() == OS::RENDERING_SOURCE_PROJECT_SETTING &&
+				GLOBAL_GET("rendering/rendering_device/fallback_to_opengl3") &&
+				GLOBAL_DEF("rendering/vaporcore/vulkan_startup_recovery", false) &&
+				OS::get_singleton()->get_environment("VAPORCORE_VULKAN_MARKER_OWNED").is_empty()) {
+			const String marker = "user://vulkan-startup.in-progress";
+			if (FileAccess::exists(marker)) {
+				rendering_driver = "opengl3";
+				OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
+				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+				ProjectSettings::get_singleton()->set_setting("rendering/vaporcore/vulkan_startup_recovered", true);
+			} else {
+				Ref<FileAccess> startup = FileAccess::open(marker, FileAccess::WRITE);
+				if (startup.is_valid()) {
+					startup->store_8(1);
+					startup->flush();
+				} else {
+					WARN_PRINT("Could not mark Vulkan startup in progress.");
+				}
+			}
+		}
+#endif
 		display_server = DisplayServer::create(display_driver_idx, rendering_driver, window_mode, window_vsync_mode, window_flags, window_position, window_size, init_screen, context, init_embed_parent_window_id, err);
+#if defined(WINDOWS_ENABLED) && defined(GLES3_ENABLED) && defined(VULKAN_ENABLED)
+		if (err == OK && rendering_driver == "vulkan" && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+			ProjectSettings::get_singleton()->set_setting("rendering/vaporcore/vulkan_startup_fell_back", true);
+		}
+#endif
 		if (err != OK || display_server == nullptr) {
 			String last_name = DisplayServer::get_create_function_name(display_driver_idx);
 
