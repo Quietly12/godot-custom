@@ -1602,10 +1602,10 @@ void RendererCanvasRenderRD::CanvasShaderData::set_code(const String &p_code) {
 	uses_screen_texture_mipmaps = gen_code.uses_screen_texture_mipmaps;
 	uses_screen_texture = gen_code.uses_screen_texture;
 
-	MutexLock lock(canvas_singleton->shader.mutex);
-	revision = memnew(CanvasPipelineRevision);
-	revision->blend_mode = blend_mode;
-	revision->version = canvas_singleton->shader.canvas_shader.version_create(false);
+	// Only this loader can see the new version. ShaderRD owns the RID lock
+	// and serializes initialization per version, including cache restoration.
+	// Keep unrelated draws and pipeline counters running during that work.
+	const RID next_version = canvas_singleton->shader.canvas_shader.version_create(false);
 
 #if 0
 	print_line("**compiling shader:");
@@ -1624,11 +1624,16 @@ void RendererCanvasRenderRD::CanvasShaderData::set_code(const String &p_code) {
 	print_line("\n**vertex_globals:\n" + gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX]);
 	print_line("\n**fragment_globals:\n" + gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT]);
 #endif
-	canvas_singleton->shader.canvas_shader.version_set_code(revision->version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines);
+	canvas_singleton->shader.canvas_shader.version_set_code(next_version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines);
 
+	MutexLock lock(canvas_singleton->shader.mutex);
+	CanvasPipelineRevision *next_revision = memnew(CanvasPipelineRevision);
+	next_revision->blend_mode = blend_mode;
+	next_revision->version = next_version;
 	ubo_size = gen_code.uniform_total_size;
 	ubo_offsets = gen_code.uniform_offsets;
 	texture_uniforms = gen_code.texture_uniforms;
+	revision = next_revision;
 }
 
 bool RendererCanvasRenderRD::CanvasShaderData::is_animated() const {

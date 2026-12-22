@@ -4334,6 +4334,8 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 	PackedByteArray decoded_spirv;
 	const bool use_respv = (RESPV_ENABLED == 1) && !shader_container_format.get_debug_info_enabled();
 	const bool store_respv = use_respv && !shader_refl.specialization_constants.is_empty();
+	// Six canvas variants share a shader. Only specialize the ones actually drawn.
+	const bool defer_canvas = store_respv && shader_info.name.begins_with("CanvasShaderRD:");
 	const int64_t stage_count = shader_refl.stages_vector.size();
 	shader_info.vk_stages_create_info.reserve(stage_count);
 	shader_info.original_stage_size.reserve(stage_count);
@@ -4378,7 +4380,12 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 
 		shader_info.original_stage_size.push_back(decoded_spirv.size());
 
-		if (use_respv) {
+		if (defer_canvas) {
+#if !RECORD_PIPELINE_STATISTICS
+			// Statistics builds retain the same bytes below.
+			shader_info.spirv_stage_bytes.push_back(decoded_spirv);
+#endif
+		} else if (use_respv) {
 			const bool inline_data = store_respv || (RESPV_ONLY_INLINE_SHADERS_WITH_SPEC_CONSTANTS == 0);
 			respv::Shader respv_shader(decoded_spirv.ptr(), decoded_spirv.size(), inline_data);
 			if (respv_shader.empty()) {
@@ -6129,7 +6136,19 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 
 		if (p_specialization_constants.size()) {
 			bool use_pipeline_spec_constants = true;
-			if ((i < shader_info->respv_stage_shaders.size()) && !shader_info->respv_stage_shaders[i].empty()) {
+			// Pipeline workers can specialize the same stage concurrently. Keep the
+			// parser local and leave the shared module available for driver fallback.
+			const respv::Shader *parsed = nullptr;
+			respv::Shader local_shader;
+			if (i < shader_info->respv_stage_shaders.size()) {
+				parsed = &shader_info->respv_stage_shaders[i];
+			} else if (i < shader_info->spirv_stage_bytes.size() && shader_info->name.begins_with("CanvasShaderRD:") &&
+					(RESPV_ENABLED == 1) && !shader_container_format.get_debug_info_enabled()) {
+				const Vector<uint8_t> &bytes = shader_info->spirv_stage_bytes[i];
+				local_shader.parse(bytes.ptr(), bytes.size(), true);
+				parsed = &local_shader;
+			}
+			if (parsed && !parsed->empty()) {
 #if RECORD_PIPELINE_STATISTICS
 				uint64_t respv_start_time = OS::get_singleton()->get_ticks_usec();
 #endif
@@ -6145,7 +6164,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 #if RESPV_DONT_REMOVE_DEAD_CODE
 				respv_options.removeDeadCode = false;
 #endif
-				if (respv::Optimizer::run(shader_info->respv_stage_shaders[i], respv_spec_constants.ptr(), respv_spec_constants.size(), respv_optimized_data, respv_options)) {
+				if (respv::Optimizer::run(*parsed, respv_spec_constants.ptr(), respv_spec_constants.size(), respv_optimized_data, respv_options)) {
 #if RESPV_VERBOSE
 					String spec_constants;
 					for (uint32_t j = 0; j < p_specialization_constants.size(); j++) {
@@ -6155,7 +6174,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 						}
 					}
 
-					print_line(vformat("re-spirv transformed the shader from %d bytes to %d bytes with constants %s (%d).", shader_info->respv_stage_shaders[i].inlinedSpirvWords.size() * sizeof(uint32_t), respv_optimized_data.size(), spec_constants, p_shader.id));
+					print_line(vformat("re-spirv transformed the shader from %d bytes to %d bytes with constants %s (%d).", parsed->inlinedSpirvWords.size() * sizeof(uint32_t), respv_optimized_data.size(), spec_constants, p_shader.id));
 #endif
 
 					// Create the shader module with the optimized output.
