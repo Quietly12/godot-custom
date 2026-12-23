@@ -77,7 +77,7 @@ jobs:
   macos:
     # macos-26 never got a free hosted runner (4 attempts, 22-23 Dec). macos-15 is widely available;
     # Godot 4.7.1 guards its macOS 26 APIs (__MAC_OS_X_VERSION_MAX_ALLOWED), so an older SDK builds fine.
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 300
     steps:
       - name: Use the newest Xcode on the runner
