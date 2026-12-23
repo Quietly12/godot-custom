@@ -75,10 +75,16 @@ jobs:
           path: out/
 
   macos:
-    # Same runner as Godot's own CI for this version (it needs the newest Xcode SDK).
-    runs-on: macos-26
+    # macos-26 never got a free hosted runner (4 attempts, 22-23 Dec). macos-15 is widely available;
+    # Godot 4.7.1 guards its macOS 26 APIs (__MAC_OS_X_VERSION_MAX_ALLOWED), so an older SDK builds fine.
+    runs-on: macos-15
     timeout-minutes: 300
     steps:
+      - name: Use the newest Xcode on the runner
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
       - uses: actions/checkout@v6
         with:
           submodules: recursive
