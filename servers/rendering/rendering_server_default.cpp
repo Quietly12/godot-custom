@@ -297,6 +297,11 @@ void RenderingServerDefault::finish() {
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
 		}
 		server_thread = Thread::MAIN_ID;
+		// The render thread has ended. The display server deletes the main RD from the main thread,
+		// so hand it back, or its cleanup is refused by the render thread guard.
+		if (RenderingDevice *rd = RenderingDevice::get_singleton()) {
+			rd->make_current();
+		}
 	} else {
 		_finish();
 	}
