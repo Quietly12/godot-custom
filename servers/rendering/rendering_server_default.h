@@ -224,7 +224,22 @@ public:
 	}
 
 	//these go through command queue if they are in another thread
-	FUNC3(texture_2d_update, RID, const Ref<Image> &, int)
+	// The caller may go on writing to its image before the render thread reads it, so the queue
+	// gets its own. The pixels are shared until one side writes, so this copies nothing by itself.
+	virtual void texture_2d_update(RID p1, const Ref<Image> &p2, int p3) override {
+		WRITE_ACTION
+		if (ASYNC_COND_PUSH) {
+			Ref<Image> own;
+			if (p2.is_valid()) {
+				own.instantiate();
+				own->copy_internals_from(p2);
+			}
+			command_queue.push(server_name, &ServerName::texture_2d_update, p1, own, p3);
+		} else {
+			command_queue.flush_if_pending();
+			server_name->texture_2d_update(p1, p2, p3);
+		}
+	}
 	FUNC2(texture_3d_update, RID, const Vector<Ref<Image>> &)
 	FUNC4(texture_external_update, RID, int, int, uint64_t)
 	FUNC2(texture_proxy_update, RID, RID)
