@@ -3685,6 +3685,22 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 										"previous errors and try launching with --gpu-validation.");
 	}
 
+	// Cleared before the size is read: with a separate render thread the window can change again while the
+	// swap chain is being made, and that request must survive. Every failed attempt asks again.
+	context_driver->surface_set_needs_resize(swap_chain->surface, false);
+	struct RetryUnlessDone {
+		RenderingContextDriverVulkan *context = nullptr;
+		RenderingContextDriver::SurfaceID surface;
+		bool done = false;
+		~RetryUnlessDone() {
+			if (!done) {
+				context->surface_set_needs_resize(surface, true);
+			}
+		}
+	} retry;
+	retry.context = context_driver;
+	retry.surface = swap_chain->surface;
+
 	// Retrieve the surface's capabilities.
 	RenderingContextDriverVulkan::Surface *surface = (RenderingContextDriverVulkan::Surface *)(swap_chain->surface);
 	VkSurfaceCapabilitiesKHR surface_capabilities = {};
@@ -3979,9 +3995,7 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 		swap_chain->present_semaphores.push_back(vk_semaphore);
 	}
 
-	// Once everything's been created correctly, indicate the surface no longer needs to be resized.
-	context_driver->surface_set_needs_resize(swap_chain->surface, false);
-
+	retry.done = true;
 	return OK;
 }
 

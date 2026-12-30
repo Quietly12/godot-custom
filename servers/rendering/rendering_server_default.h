@@ -210,10 +210,53 @@ public:
 		return ret; \
 	}
 
+	// The caller may go on writing to its image before the render thread reads it, so the queue
+	// gets its own. The pixels are shared until one side writes, so this copies nothing by itself.
+	static Ref<Image> _queued_image(const Ref<Image> &p_image) {
+		Ref<Image> own;
+		if (p_image.is_valid()) {
+			own.instantiate();
+			own->copy_internals_from(p_image);
+		}
+		return own;
+	}
+
+	static Vector<Ref<Image>> _queued_images(const Vector<Ref<Image>> &p_images) {
+		Vector<Ref<Image>> own;
+		for (const Ref<Image> &image : p_images) {
+			own.push_back(_queued_image(image));
+		}
+		return own;
+	}
+
 	//these go pass-through, as they can be called from any thread
-	FUNCRIDTEX1(texture_2d, const Ref<Image> &)
-	FUNCRIDTEX2(texture_2d_layered, const Vector<Ref<Image>> &, RSE::TextureLayeredType)
-	FUNCRIDTEX6(texture_3d, Image::Format, int, int, int, bool, const Vector<Ref<Image>> &)
+	virtual RID texture_2d_create(const Ref<Image> &p1) override {
+		RID ret = RSG::texture_storage->texture_allocate();
+		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) {
+			RSG::texture_storage->texture_2d_initialize(ret, p1);
+		} else {
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_2d_initialize, ret, _queued_image(p1));
+		}
+		return ret;
+	}
+	virtual RID texture_2d_layered_create(const Vector<Ref<Image>> &p1, RSE::TextureLayeredType p2) override {
+		RID ret = RSG::texture_storage->texture_allocate();
+		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) {
+			RSG::texture_storage->texture_2d_layered_initialize(ret, p1, p2);
+		} else {
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_2d_layered_initialize, ret, _queued_images(p1), p2);
+		}
+		return ret;
+	}
+	virtual RID texture_3d_create(Image::Format p1, int p2, int p3, int p4, bool p5, const Vector<Ref<Image>> &p6) override {
+		RID ret = RSG::texture_storage->texture_allocate();
+		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) {
+			RSG::texture_storage->texture_3d_initialize(ret, p1, p2, p3, p4, p5, p6);
+		} else {
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_3d_initialize, ret, p1, p2, p3, p4, p5, _queued_images(p6));
+		}
+		return ret;
+	}
 	FUNCRIDTEX3(texture_external, int, int, uint64_t)
 	FUNCRIDTEX1(texture_proxy, RID)
 	FUNCRIDTEX5(texture_drawable, int, int, RSE::TextureDrawableFormat, const Color &, bool)
@@ -224,23 +267,24 @@ public:
 	}
 
 	//these go through command queue if they are in another thread
-	// The caller may go on writing to its image before the render thread reads it, so the queue
-	// gets its own. The pixels are shared until one side writes, so this copies nothing by itself.
 	virtual void texture_2d_update(RID p1, const Ref<Image> &p2, int p3) override {
 		WRITE_ACTION
 		if (ASYNC_COND_PUSH) {
-			Ref<Image> own;
-			if (p2.is_valid()) {
-				own.instantiate();
-				own->copy_internals_from(p2);
-			}
-			command_queue.push(server_name, &ServerName::texture_2d_update, p1, own, p3);
+			command_queue.push(server_name, &ServerName::texture_2d_update, p1, _queued_image(p2), p3);
 		} else {
 			command_queue.flush_if_pending();
 			server_name->texture_2d_update(p1, p2, p3);
 		}
 	}
-	FUNC2(texture_3d_update, RID, const Vector<Ref<Image>> &)
+	virtual void texture_3d_update(RID p1, const Vector<Ref<Image>> &p2) override {
+		WRITE_ACTION
+		if (ASYNC_COND_PUSH) {
+			command_queue.push(server_name, &ServerName::texture_3d_update, p1, _queued_images(p2));
+		} else {
+			command_queue.flush_if_pending();
+			server_name->texture_3d_update(p1, p2);
+		}
+	}
 	FUNC4(texture_external_update, RID, int, int, uint64_t)
 	FUNC2(texture_proxy_update, RID, RID)
 
